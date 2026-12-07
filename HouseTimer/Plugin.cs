@@ -35,7 +35,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowSystem windowSystem = new("HouseTimer");
     private readonly MainWindow mainWindow;
 
-    // 各レコードキー（例: "キャラ@ワールド:個人宅"）ごとの識別情報（"territoryId:ward:plot"）
+    // 各レコードキーごとの識別情報（"territoryId:ward:plot" または "territoryId:any"）
     private static readonly ConcurrentDictionary<string, string> RecordHouseSignatures = new();
 
     // 各レコードキーの種別ラベル（"個人宅" または "FCハウス"）
@@ -126,8 +126,6 @@ public sealed class Plugin : IDalamudPlugin
         foreach (var kvp in this.configuration.Records)
         {
             var record = kvp.Value;
-            if (!record.IsEnabled) continue;
-
             string kind = GetKindLabel(kvp.Key, record);
             var remaining = (record.LastEnteredUtc.AddDays(DemolitionDays) - now).TotalDays;
             if (remaining <= this.configuration.WarningThresholdDays)
@@ -202,9 +200,6 @@ public sealed class Plugin : IDalamudPlugin
         return (true, charName, worldName, territoryId, placeLabel, signature, "");
     }
 
-    /// <summary>
-    /// 現在のキャラ＆場所で「個人宅」または「FCハウス」を手動登録・更新する
-    /// </summary>
     public void RegisterCurrentHouseManual(string kindLabel)
     {
         try
@@ -254,9 +249,6 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    /// <summary>
-    /// ハウス室内に入ったとき、登録済みの自分の個人宅／FCハウスと一致するものだけタイマーをリセットする
-    /// </summary>
     private void TryResetRegisteredHouse(uint territoryId)
     {
         try
@@ -290,9 +282,7 @@ public sealed class Plugin : IDalamudPlugin
             {
                 string key = kvp.Key;
                 var record = kvp.Value;
-                if (!record.IsEnabled) continue;
 
-                // このキャラクターのレコードか確認
                 bool isSameChar = string.Equals(record.CharacterName, charName, StringComparison.Ordinal)
                                && string.Equals(record.WorldName, worldName, StringComparison.Ordinal);
                 if (!isSameChar) continue;
@@ -305,7 +295,6 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 else
                 {
-                    // 再起動後などでメモリ上のSignatureがまだない場合は TerritoryType で照合
                     matched = record.TerritoryType == territoryId;
                     if (matched)
                     {
@@ -318,14 +307,7 @@ public sealed class Plugin : IDalamudPlugin
                 string kindLabel = GetKindLabel(key, record);
                 record.LastEnteredUtc = DateTime.UtcNow;
                 record.TerritoryType = territoryId;
-                if (!record.PlaceName.StartsWith("[", StringComparison.Ordinal))
-                {
-                    record.PlaceName = $"[{kindLabel}] {placeLabel}";
-                }
-                else
-                {
-                    record.PlaceName = $"[{kindLabel}] {placeLabel}";
-                }
+                record.PlaceName = $"[{kindLabel}] {placeLabel}";
 
                 anyUpdated = true;
                 this.chatGui.Print($"[HouseTimer] タイマーリセット [{kindLabel}]: {charName}@{worldName} ({placeLabel}) - 残り45日");
@@ -369,8 +351,8 @@ public sealed class Plugin : IDalamudPlugin
             this.plugin = plugin;
             this.SizeConstraints = new WindowSizeConstraints
             {
-                MinimumSize = new Vector2(680, 280),
-                MaximumSize = new Vector2(1200, 800)
+                MinimumSize = new Vector2(600, 260),
+                MaximumSize = new Vector2(1150, 800)
             };
         }
 
@@ -409,13 +391,12 @@ public sealed class Plugin : IDalamudPlugin
                 return;
             }
 
-            if (ImGui.BeginTable("HouseTable", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            if (ImGui.BeginTable("HouseTable", 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
-                ImGui.TableSetupColumn("有効", ImGuiTableColumnFlags.WidthFixed, 40);
                 ImGui.TableSetupColumn("キャラクター / 種別", ImGuiTableColumnFlags.WidthStretch, 1.6f);
                 ImGui.TableSetupColumn("最終入室 (日本時間)", ImGuiTableColumnFlags.WidthFixed, 135);
                 ImGui.TableSetupColumn("撤去まで残り", ImGuiTableColumnFlags.WidthFixed, 110);
-                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 115);
+                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 70);
                 ImGui.TableHeadersRow();
 
                 string? keyToDelete = null;
@@ -428,16 +409,7 @@ public sealed class Plugin : IDalamudPlugin
 
                     ImGui.TableNextRow();
 
-                    // 1. 有効チェック
-                    ImGui.TableNextColumn();
-                    bool enabled = rec.IsEnabled;
-                    if (ImGui.Checkbox($"##en_{key}", ref enabled))
-                    {
-                        rec.IsEnabled = enabled;
-                        this.plugin.SaveConfig();
-                    }
-
-                    // 2. キャラ名・種別＆場所
+                    // 1. キャラ名・種別＆場所
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted($"{rec.CharacterName}@{rec.WorldName} [{kindLabel}]");
                     if (!string.IsNullOrEmpty(rec.PlaceName))
@@ -445,12 +417,12 @@ public sealed class Plugin : IDalamudPlugin
                         ImGui.TextDisabled(rec.PlaceName);
                     }
 
-                    // 3. 最終入室日時（JST変換）
+                    // 2. 最終入室日時（JST変換）
                     ImGui.TableNextColumn();
                     var jstTime = rec.LastEnteredUtc.AddHours(9);
                     ImGui.TextUnformatted(jstTime.ToString("yyyy/MM/dd HH:mm"));
 
-                    // 4. 残り日数
+                    // 3. 残り日数
                     ImGui.TableNextColumn();
                     var remaining = (rec.LastEnteredUtc.AddDays(DemolitionDays) - now).TotalDays;
                     Vector4 color = remaining <= 7
@@ -461,14 +433,8 @@ public sealed class Plugin : IDalamudPlugin
 
                     ImGui.TextColored(color, remaining <= 0 ? "期限超過!" : $"あと {remaining:F1} 日");
 
-                    // 5. 操作ボタン
+                    // 4. 操作ボタン（削除のみ）
                     ImGui.TableNextColumn();
-                    if (ImGui.Button($"リセット##rst_{key}"))
-                    {
-                        rec.LastEnteredUtc = DateTime.UtcNow;
-                        this.plugin.SaveConfig();
-                    }
-                    ImGui.SameLine();
                     if (ImGui.Button($"削除##del_{key}"))
                     {
                         keyToDelete = key;
