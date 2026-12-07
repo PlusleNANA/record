@@ -1,4 +1,3 @@
-using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
@@ -6,7 +5,6 @@ using Dalamud.Plugin.Services;
 using Dalamud.Bindings.ImGui;
 using Lumina.Excel.Sheets;
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 
@@ -32,8 +30,6 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration configuration;
     private readonly WindowSystem windowSystem = new("HouseTimer");
     private readonly MainWindow mainWindow;
-
-    private bool wasLoggedIn = false;
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -105,7 +101,6 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnLogin()
     {
-        // ログイン直後はプレイヤー情報がロードされていない場合があるため少し遅らせてチェック
         System.Threading.Tasks.Task.Delay(4000).ContinueWith(_ =>
         {
             CheckDemolitionWarnings();
@@ -135,16 +130,15 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void OnTerritoryChanged(ushort territoryId)
+    private void OnTerritoryChanged(uint territoryId)
     {
-        // プレイヤー情報取得まで少し待機
         System.Threading.Tasks.Task.Delay(1500).ContinueWith(_ =>
         {
             TryRecordHouseEntry(territoryId);
         });
     }
 
-    private void TryRecordHouseEntry(ushort territoryId)
+    private void TryRecordHouseEntry(uint territoryId)
     {
         try
         {
@@ -152,9 +146,8 @@ public sealed class Plugin : IDalamudPlugin
             if (territorySheet == null || !territorySheet.TryGetRow(territoryId, out var territory))
                 return;
 
-            // IntendedUse == 13 (Housing) または 14 (HousingIndoor / 室内) を判定
-            // ※ハウス室内は IntendedUse == 14
-            byte intendedUse = territory.TerritoryIntendedUse.RowId;
+            // ハウス室内（TerritoryIntendedUse == 14）を判定
+            uint intendedUse = territory.TerritoryIntendedUse.RowId;
             if (intendedUse != 14)
                 return;
 
@@ -162,13 +155,13 @@ public sealed class Plugin : IDalamudPlugin
             if (localPlayer == null)
                 return;
 
-            string charName = localPlayer.Name.TextValue;
-            string worldName = localPlayer.HomeWorld.Value.Name.TextValue;
+            string charName = localPlayer.Name.ToString();
+            string worldName = localPlayer.HomeWorld.Value.Name.ToString();
             if (string.IsNullOrEmpty(charName) || string.IsNullOrEmpty(worldName))
                 return;
 
             string key = $"{charName}@{worldName}";
-            string placeName = territory.PlaceName.Value.Name.TextValue;
+            string placeName = territory.PlaceName.Value.Name.ToString();
 
             if (!this.configuration.Records.TryGetValue(key, out var record))
             {
@@ -299,10 +292,10 @@ public sealed class Plugin : IDalamudPlugin
                     ImGui.TableNextColumn();
                     var remaining = (rec.LastEnteredUtc.AddDays(DemolitionDays) - now).TotalDays;
                     Vector4 color = remaining <= 7
-                        ? new Vector4(1.0f, 0.3f, 0.3f, 1.0f)   // 赤
+                        ? new Vector4(1.0f, 0.3f, 0.3f, 1.0f)
                         : remaining <= config.WarningThresholdDays
-                            ? new Vector4(1.0f, 0.85f, 0.2f, 1.0f) // 黄
-                            : new Vector4(0.4f, 1.0f, 0.5f, 1.0f); // 緑
+                            ? new Vector4(1.0f, 0.85f, 0.2f, 1.0f)
+                            : new Vector4(0.4f, 1.0f, 0.5f, 1.0f);
 
                     ImGui.TextColored(color, remaining <= 0 ? "期限超過!" : $"あと {remaining:F1} 日");
 
