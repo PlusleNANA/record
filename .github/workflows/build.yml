@@ -18,6 +18,33 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Download Dalamud Hooks for Build
+        shell: pwsh
+        run: |
+          $destDir = "$env:APPDATA\XIVLauncher\addon\Hooks\dev"
+          New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+
+          # goatcorp/Dalamud の最新リリースから zip を取得して展開
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/goatcorp/Dalamud/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match "\.zip$" } | Select-Object -First 1
+
+          if (-not $asset) {
+            Write-Error "Dalamud release zip not found."
+            exit 1
+          }
+
+          $zipFile = "$env:RUNNER_TEMP\dalamud.zip"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipFile
+          Expand-Archive -Path $zipFile -DestinationPath $destDir -Force
+
+          # サブフォルダ内に展開された場合の対策（直下にdll群がなければ1階層持ち上げる）
+          if (-not (Test-Path "$destDir\Dalamud.dll")) {
+            $sub = Get-ChildItem -Path $destDir -Directory | Select-Object -First 1
+            if ($sub) {
+              Copy-Item -Path "$($sub.FullName)\*" -Destination $destDir -Recurse -Force
+            }
+          }
+
       - name: Restore and Build
         run: dotnet build HouseTimer/HouseTimer.csproj -c Release
 
