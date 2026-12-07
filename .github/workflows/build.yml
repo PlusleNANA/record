@@ -24,26 +24,18 @@ jobs:
           $destDir = "$env:APPDATA\XIVLauncher\addon\Hooks\dev"
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 
-          # goatcorp/Dalamud の最新リリースから zip を取得して展開
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/goatcorp/Dalamud/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -match "\.zip$" } | Select-Object -First 1
+          # Dalamud公式の配信APIから最新版のダウンロードURLを取得
+          $versionInfo = Invoke-RestMethod -Uri "https://kamori.goats.dev/Dalamud/Release/VersionInfo?track=release"
+          $zipUrl = $versionInfo.downloadUrl
 
-          if (-not $asset) {
-            Write-Error "Dalamud release zip not found."
+          if (-not $zipUrl) {
+            Write-Error "Dalamud downloadUrl could not be retrieved."
             exit 1
           }
 
           $zipFile = "$env:RUNNER_TEMP\dalamud.zip"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipFile
+          Invoke-WebRequest -Uri $zipUrl -OutFile $zipFile
           Expand-Archive -Path $zipFile -DestinationPath $destDir -Force
-
-          # サブフォルダ内に展開された場合の対策（直下にdll群がなければ1階層持ち上げる）
-          if (-not (Test-Path "$destDir\Dalamud.dll")) {
-            $sub = Get-ChildItem -Path $destDir -Directory | Select-Object -First 1
-            if ($sub) {
-              Copy-Item -Path "$($sub.FullName)\*" -Destination $destDir -Recurse -Force
-            }
-          }
 
       - name: Restore and Build
         run: dotnet build HouseTimer/HouseTimer.csproj -c Release
