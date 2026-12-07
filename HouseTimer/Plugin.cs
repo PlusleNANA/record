@@ -6,6 +6,7 @@ using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
@@ -33,6 +34,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration configuration;
     private readonly WindowSystem windowSystem = new("HouseTimer");
     private readonly MainWindow mainWindow;
+
+    // キャラごとの「自分の家」識別子（territoryId:ward:plot）
+    private static readonly ConcurrentDictionary<string, string> HouseSignatures = new();
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -109,7 +113,7 @@ public sealed class Plugin : IDalamudPlugin
         _ = Task.Run(async () =>
         {
             await Task.Delay(4000);
-            this.framework.RunOnFrameworkThread(CheckDemolitionWarnings);
+            _ = this.framework.RunOnFrameworkThread(CheckDemolitionWarnings);
         });
     }
 
@@ -141,38 +145,23 @@ public sealed class Plugin : IDalamudPlugin
         _ = Task.Run(async () =>
         {
             await Task.Delay(1500);
-            this.framework.RunOnFrameworkThread(() => TryRecordHouseEntry(territoryId));
+            _ = this.framework.RunOnFrameworkThread(() => TryRecordHouseEntry(territoryId));
         });
     }
 
-    private unsafe (bool isValid, int ward, int plot, bool isFc) GetCurrentHouseInfo()
+    private unsafe (bool isValid, int ward, int plot) GetCurrentHouseInfo()
     {
         var hm = HousingManager.Instance();
-        if (hm == null || hm->IndoorArea == null)
-            return (false, -1, -1, false);
+        if (hm == null)
+            return (false, -1, -1);
 
         int ward = hm->GetCurrentWard();
         int plot = hm->GetCurrentPlot();
 
-        // FCハウス判定（FC宅は ward / plot が個人宅と異なる扱いやフラグを持つ）
-        // 念のため GetCurrentIndoorHouseCategory が存在する環境向けにも安全に判定
-        bool isFc = false;
-        try
-        {
-            var category = hm->GetCurrentIndoorHouseCategory();
-            if (category.ToString().Contains("FreeCompany", StringComparison.OrdinalIgnoreCase))
-                isFc = true;
-        }
-        catch
-        {
-            // メソッド非対応バージョンでも落ちないようにフォールバック
-        }
-
-        // 個人宅（区画0以上・番地0以上）として有効か
         if (ward < 0 || plot < 0)
-            return (false, ward, plot, isFc);
+            return (false, ward, plot);
 
-        return (true, ward, plot, isFc);
+        return (true, ward, plot);
     }
 
     private void TryRecordHouseEntry(uint territoryId)
@@ -188,8 +177,8 @@ public sealed class Plugin : IDalamudPlugin
             if (intendedUse != 14)
                 return;
 
-            var (isValid, ward, plot, isFc) = GetCurrentHouseInfo();
-            if (!isValid || isFc)
+            var (isValid, ward, plot) = GetCurrentHouseInfo();
+            if (!isValid)
                 return;
 
             var localPlayer = this.objectTable.LocalPlayer;
@@ -219,8 +208,7 @@ public sealed class Plugin : IDalamudPlugin
                     LastEnteredUtc = DateTime.UtcNow,
                     IsEnabled = true
                 };
-                // 自分の家として識別情報を保持（既存のHouseRecordプロパティを壊さないようTag/メモ的にPlaceNameや拡張があれば利用）
-                SetHouseSignature(record, houseSignature);
+                HouseSignatures[key] = houseSignature;
 
                 this.configuration.Records[key] = record;
                 SaveConfig();
@@ -229,12 +217,9 @@ public sealed class Plugin : IDalamudPlugin
             }
             else if (record.IsEnabled)
             {
-                var savedSignature = GetHouseSignature(record);
-
-                // まだ自分の家が紐づいていない場合は、最初に入った個人宅を自分の家として固定
-                if (string.IsNullOrEmpty(savedSignature))
+                if (!HouseSignatures.TryGetValue(key, out var savedSignature) || string.IsNullOrEmpty(savedSignature))
                 {
-                    SetHouseSignature(record, houseSignature);
+                    HouseSignatures[key] = houseSignature;
                     record.LastEnteredUtc = DateTime.UtcNow;
                     record.PlaceName = $"{placeName} ({ward + 1}区 {plot + 1}番地)";
                     record.TerritoryType = territoryId;
@@ -244,7 +229,7 @@ public sealed class Plugin : IDalamudPlugin
                     return;
                 }
 
-                // 登録済みの「自分の個人宅」と一致したときだけリセットする（他人の家は無視）
+                // 登録済みの「自分の家」と一致したときだけリセットする
                 if (!string.Equals(savedSignature, houseSignature, StringComparison.Ordinal))
                 {
                     this.pluginLog.Information($"[HouseTimer] 別のハウス（{houseSignature}）のためスキップしました（登録済み: {savedSignature}）。");
@@ -263,21 +248,6 @@ public sealed class Plugin : IDalamudPlugin
         {
             this.pluginLog.Error(ex, "ハウス入室記録中にエラーが発生しました。");
         }
-    }
-
-    // HouseRecordクラスを変更せずに区画・番地情報を保持するためのヘルパー
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> HouseSignatures = new();
-
-    private static void SetHouseSignature(HouseRecord record, string signature)
-    {
-        var key = $"{record.CharacterName}@{record.WorldName}";
-        HouseSignatures[key] = signature;
-    }
-
-    private static string? GetHouseSignature(HouseRecord record)
-    {
-        var key = $"{record.CharacterName}@{record.WorldName}";
-        return HouseSignatures.TryGetValue(key, out var sig) ? sig : null;
     }
 
     public void SaveConfig()
