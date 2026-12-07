@@ -42,12 +42,23 @@ jobs:
       - name: Restore and Build
         run: dotnet build HouseTimer/HouseTimer.csproj -c Release
 
-      - name: Package Plugin
+      - name: Package Plugin and Generate repo.json
         shell: pwsh
         run: |
           $outDir = "HouseTimer/bin/Release"
           $zipPath = "HouseTimer.zip"
           Compress-Archive -Path "$outDir/*" -DestinationPath $zipPath -Force
+
+          # HouseTimer.json を読み込み、リポジトリ用のダウンロードURLを追加して配列 [ ... ] に変換
+          $manifest = Get-Content -Path "$outDir/HouseTimer.json" -Raw | ConvertFrom-Json
+          $releaseZipUrl = "https://github.com/${{ github.repository }}/releases/download/latest/HouseTimer.zip"
+
+          $manifest | Add-Member -NotePropertyName "DownloadLinkInstall" -NotePropertyValue $releaseZipUrl -Force
+          $manifest | Add-Member -NotePropertyName "DownloadLinkTesting" -NotePropertyValue $releaseZipUrl -Force
+          $manifest | Add-Member -NotePropertyName "DownloadLinkUpdate" -NotePropertyValue $releaseZipUrl -Force
+
+          $repoArray = @($manifest)
+          ConvertTo-Json -InputObject $repoArray -Depth 5 | Set-Content -Path "repo.json" -Encoding UTF8
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -55,6 +66,7 @@ jobs:
           name: HouseTimer-Plugin
           path: |
             HouseTimer.zip
+            repo.json
             HouseTimer/bin/Release/HouseTimer.dll
             HouseTimer/bin/Release/HouseTimer.json
 
@@ -68,5 +80,6 @@ jobs:
           make_latest: "true"
           files: |
             HouseTimer.zip
+            repo.json
             HouseTimer/bin/Release/HouseTimer.dll
             HouseTimer/bin/Release/HouseTimer.json
