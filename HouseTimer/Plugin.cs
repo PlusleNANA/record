@@ -3,6 +3,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 using System;
 using System.Linq;
@@ -144,6 +145,36 @@ public sealed class Plugin : IDalamudPlugin
         });
     }
 
+    private unsafe (bool isValid, int ward, int plot, bool isFc) GetCurrentHouseInfo()
+    {
+        var hm = HousingManager.Instance();
+        if (hm == null || hm->IndoorArea == null)
+            return (false, -1, -1, false);
+
+        int ward = hm->GetCurrentWard();
+        int plot = hm->GetCurrentPlot();
+
+        // FCハウス判定（FC宅は ward / plot が個人宅と異なる扱いやフラグを持つ）
+        // 念のため GetCurrentIndoorHouseCategory が存在する環境向けにも安全に判定
+        bool isFc = false;
+        try
+        {
+            var category = hm->GetCurrentIndoorHouseCategory();
+            if (category.ToString().Contains("FreeCompany", StringComparison.OrdinalIgnoreCase))
+                isFc = true;
+        }
+        catch
+        {
+            // メソッド非対応バージョンでも落ちないようにフォールバック
+        }
+
+        // 個人宅（区画0以上・番地0以上）として有効か
+        if (ward < 0 || plot < 0)
+            return (false, ward, plot, isFc);
+
+        return (true, ward, plot, isFc);
+    }
+
     private void TryRecordHouseEntry(uint territoryId)
     {
         try
@@ -157,6 +188,10 @@ public sealed class Plugin : IDalamudPlugin
             if (intendedUse != 14)
                 return;
 
+            var (isValid, ward, plot, isFc) = GetCurrentHouseInfo();
+            if (!isValid || isFc)
+                return;
+
             var localPlayer = this.objectTable.LocalPlayer;
             if (localPlayer == null)
                 return;
@@ -168,6 +203,7 @@ public sealed class Plugin : IDalamudPlugin
 
             string key = $"{charName}@{worldName}";
             string placeName = territory.PlaceName.Value.Name.ToString();
+            string houseSignature = $"{territoryId}:{ward}:{plot}";
 
             if (!this.configuration.Records.TryGetValue(key, out var record))
             {
@@ -178,30 +214,70 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     CharacterName = charName,
                     WorldName = worldName,
-                    PlaceName = placeName,
+                    PlaceName = $"{placeName} ({ward + 1}区 {plot + 1}番地)",
                     TerritoryType = territoryId,
                     LastEnteredUtc = DateTime.UtcNow,
                     IsEnabled = true
                 };
+                // 自分の家として識別情報を保持（既存のHouseRecordプロパティを壊さないようTag/メモ的にPlaceNameや拡張があれば利用）
+                SetHouseSignature(record, houseSignature);
+
                 this.configuration.Records[key] = record;
                 SaveConfig();
 
-                this.chatGui.Print($"[HouseTimer] 新規登録＆リセット: {key} ({placeName}) - 残り45日");
+                this.chatGui.Print($"[HouseTimer] 自分の個人宅を登録＆リセット: {key} ({record.PlaceName}) - 残り45日");
             }
             else if (record.IsEnabled)
             {
+                var savedSignature = GetHouseSignature(record);
+
+                // まだ自分の家が紐づいていない場合は、最初に入った個人宅を自分の家として固定
+                if (string.IsNullOrEmpty(savedSignature))
+                {
+                    SetHouseSignature(record, houseSignature);
+                    record.LastEnteredUtc = DateTime.UtcNow;
+                    record.PlaceName = $"{placeName} ({ward + 1}区 {plot + 1}番地)";
+                    record.TerritoryType = territoryId;
+                    SaveConfig();
+
+                    this.chatGui.Print($"[HouseTimer] 自分の個人宅として固定＆リセット: {key} ({record.PlaceName}) - 残り45日");
+                    return;
+                }
+
+                // 登録済みの「自分の個人宅」と一致したときだけリセットする（他人の家は無視）
+                if (!string.Equals(savedSignature, houseSignature, StringComparison.Ordinal))
+                {
+                    this.pluginLog.Information($"[HouseTimer] 別のハウス（{houseSignature}）のためスキップしました（登録済み: {savedSignature}）。");
+                    return;
+                }
+
                 record.LastEnteredUtc = DateTime.UtcNow;
-                record.PlaceName = placeName;
+                record.PlaceName = $"{placeName} ({ward + 1}区 {plot + 1}番地)";
                 record.TerritoryType = territoryId;
                 SaveConfig();
 
-                this.chatGui.Print($"[HouseTimer] タイマーリセット: {key} ({placeName}) - 残り45日");
+                this.chatGui.Print($"[HouseTimer] タイマーリセット: {key} ({record.PlaceName}) - 残り45日");
             }
         }
         catch (Exception ex)
         {
             this.pluginLog.Error(ex, "ハウス入室記録中にエラーが発生しました。");
         }
+    }
+
+    // HouseRecordクラスを変更せずに区画・番地情報を保持するためのヘルパー
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> HouseSignatures = new();
+
+    private static void SetHouseSignature(HouseRecord record, string signature)
+    {
+        var key = $"{record.CharacterName}@{record.WorldName}";
+        HouseSignatures[key] = signature;
+    }
+
+    private static string? GetHouseSignature(HouseRecord record)
+    {
+        var key = $"{record.CharacterName}@{record.WorldName}";
+        return HouseSignatures.TryGetValue(key, out var sig) ? sig : null;
     }
 
     public void SaveConfig()
@@ -220,8 +296,8 @@ public sealed class Plugin : IDalamudPlugin
             this.plugin = plugin;
             this.SizeConstraints = new WindowSizeConstraints
             {
-                MinimumSize = new Vector2(520, 260),
-                MaximumSize = new Vector2(1000, 800)
+                MinimumSize = new Vector2(650, 260),
+                MaximumSize = new Vector2(1150, 800)
             };
         }
 
@@ -250,17 +326,17 @@ public sealed class Plugin : IDalamudPlugin
 
             if (config.Records.Count == 0)
             {
-                ImGui.TextWrapped("まだ記録がありません。自分のハウス（室内）に入ると自動で登録・カウントダウンが開始されます。");
+                ImGui.TextWrapped("まだ記録がありません。自分の個人宅（室内）に入ると自動で登録・カウントダウンが開始されます。");
                 return;
             }
 
             if (ImGui.BeginTable("HouseTable", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
                 ImGui.TableSetupColumn("有効", ImGuiTableColumnFlags.WidthFixed, 40);
-                ImGui.TableSetupColumn("キャラクター", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("キャラクター", ImGuiTableColumnFlags.WidthStretch, 1.5f);
                 ImGui.TableSetupColumn("最終入室 (日本時間)", ImGuiTableColumnFlags.WidthFixed, 135);
                 ImGui.TableSetupColumn("撤去まで残り", ImGuiTableColumnFlags.WidthFixed, 110);
-                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 115);
+                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 165);
                 ImGui.TableHeadersRow();
 
                 string? keyToDelete = null;
@@ -313,6 +389,12 @@ public sealed class Plugin : IDalamudPlugin
                         this.plugin.SaveConfig();
                     }
                     ImGui.SameLine();
+                    if (ImGui.Button($"再設定##rebind_{key}"))
+                    {
+                        HouseSignatures.TryRemove(key, out _);
+                        this.plugin.chatGui.Print($"[HouseTimer] {key} の個人宅紐づけを解除しました。次に個人宅室内に入った家を登録します。");
+                    }
+                    ImGui.SameLine();
                     if (ImGui.Button($"削除##del_{key}"))
                     {
                         keyToDelete = key;
@@ -322,6 +404,7 @@ public sealed class Plugin : IDalamudPlugin
                 if (keyToDelete != null)
                 {
                     config.Records.Remove(keyToDelete);
+                    HouseSignatures.TryRemove(keyToDelete, out _);
                     this.plugin.SaveConfig();
                 }
 
