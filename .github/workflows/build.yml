@@ -1,5 +1,8 @@
 name: Build Dalamud Plugin
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main, master ]
@@ -24,7 +27,6 @@ jobs:
           $destDir = "$env:APPDATA\XIVLauncher\addon\Hooks\dev"
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 
-          # Dalamud公式の配信APIから最新版のダウンロードURLを取得
           $versionInfo = Invoke-RestMethod -Uri "https://kamori.goats.dev/Dalamud/Release/VersionInfo?track=release"
           $zipUrl = $versionInfo.downloadUrl
 
@@ -52,6 +54,19 @@ jobs:
         with:
           name: HouseTimer-Plugin
           path: |
+            HouseTimer.zip
+            HouseTimer/bin/Release/HouseTimer.dll
+            HouseTimer/bin/Release/HouseTimer.json
+
+      - name: Publish to GitHub Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: HouseTimer Latest Build
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: |
             HouseTimer.zip
             HouseTimer/bin/Release/HouseTimer.dll
             HouseTimer/bin/Release/HouseTimer.json
