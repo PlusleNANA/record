@@ -1,0 +1,13 @@
+{
+  "Author": "PlusleNANA",
+  "Name": "HouseTimer",
+  "InternalName": "HouseTimer",
+  "AssemblyVersion": "1.0.0.0",
+  "Description": "ハウス室内に入った日時をキャラごとに自動記録し、45日の自動撤去までの残り日数を管理します。",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "housing",
+    "timer",
+    "utility"
+  ]
+}
