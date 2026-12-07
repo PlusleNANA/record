@@ -7,6 +7,7 @@ using Lumina.Excel.Sheets;
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 
 namespace HouseTimer;
 
@@ -26,6 +27,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IDataManager dataManager;
     private readonly IChatGui chatGui;
     private readonly IPluginLog pluginLog;
+    private readonly IFramework framework;
 
     private readonly Configuration configuration;
     private readonly WindowSystem windowSystem = new("HouseTimer");
@@ -38,7 +40,8 @@ public sealed class Plugin : IDalamudPlugin
         IObjectTable objectTable,
         IDataManager dataManager,
         IChatGui chatGui,
-        IPluginLog pluginLog)
+        IPluginLog pluginLog,
+        IFramework framework)
     {
         this.pluginInterface = pluginInterface;
         this.commandManager = commandManager;
@@ -47,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
         this.dataManager = dataManager;
         this.chatGui = chatGui;
         this.pluginLog = pluginLog;
+        this.framework = framework;
 
         this.configuration = this.pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
 
@@ -101,9 +105,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnLogin()
     {
-        System.Threading.Tasks.Task.Delay(4000).ContinueWith(_ =>
+        _ = Task.Run(async () =>
         {
-            CheckDemolitionWarnings();
+            await Task.Delay(4000);
+            this.framework.RunOnFrameworkThread(CheckDemolitionWarnings);
         });
     }
 
@@ -132,9 +137,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territoryId)
     {
-        System.Threading.Tasks.Task.Delay(1500).ContinueWith(_ =>
+        _ = Task.Run(async () =>
         {
-            TryRecordHouseEntry(territoryId);
+            await Task.Delay(1500);
+            this.framework.RunOnFrameworkThread(() => TryRecordHouseEntry(territoryId));
         });
     }
 
